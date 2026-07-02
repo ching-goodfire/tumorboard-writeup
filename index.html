@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="silico-theme" content="native">
+<title>Building an AI tumor-board agent for a benchmark dataset</title>
+<link rel="stylesheet" href="writeup.css">
+</head>
+<body>
+
+<nav class="topnav">
+  <div class="topnav-in">
+    <span class="site">AI tumor-board agent</span>
+    <span class="tabs">
+      <a class="tab active" href="index.html">Write-up</a>
+      <a class="tab" href="viewer.html">Case viewer</a>
+    </span>
+  </div>
+</nav>
+
+<div class="wrap">
+
+<header class="hero">
+  <h1>Building an AI tumor-board agent for a benchmark dataset</h1>
+  <p class="byline">A three-part decomposition of a molecular-tumor-board agent, told through 20 real cases you can explore yourself.</p>
+</header>
+
+<p>When a cancer is unusual or advanced, the decision about how to treat it often goes to a <strong>molecular tumor board</strong>: a room of oncologists, pathologists, and geneticists who read the scans, the biopsy, and the tumor's DNA together and agree on a plan. It is slow, expensive, expert work. So it is a natural target for AI, and several groups have now built agents that try to do the same job: read a patient's file, use tools, consult treatment guidelines, and write a recommendation.</p>
+
+<p>These agents are rarely a single model and are instead reasoning systems with the ability to collect information via tool calls ranging from medical document searches to medical image processing. Many engineering decisions come together to make such a system. To explore these design decisions, we build an AI tumor board model and examine three subsystems within it: the agent harness, the guideline search, and the image processing. This piece walks through what we found, and ends with an interactive viewer where you can open any of the 20 cases, pick any version of the agent, and read exactly what it did and how it was graded.</p>
+
+<div class="jump">
+  <a href="#bench">The benchmark</a>
+  <a href="#agent">The agent</a>
+  <a href="#harness">1. Harness</a>
+  <a href="#retrieval">2. Retrieval</a>
+  <a href="#imaging">3. Imaging</a>
+  <a href="#reference">Reference: tools &amp; sources</a>
+  <a href="viewer.html">Explore the cases &rarr;</a>
+</div>
+
+<!-- ==================== 1. BENCHMARK ==================== -->
+<section id="bench" class="sub">
+<h2>The benchmark dataset and evaluation protocol</h2>
+
+<p>Everything here is measured on <strong>ferber20</strong>: 20 real molecular-tumor-board cases published with a study from a clinical group. Each case gives the agent what the board would have: a patient history, a molecular report listing the tumor's mutations, and radiology scans, ending with an open question like "what are the next steps in her treatment?"</p>
+
+<p>Grading a free-text treatment plan is the hard part. For each case, the original clinicians wrote down the specific things a good answer must contain, and across the 20 cases there are <strong>109 such criteria</strong> in total. A criterion is a concrete clinical point, for example:</p>
+
+<div class="card">
+  <h4>Case: metastatic colorectal cancer (patient "Adams")</h4>
+  <p class="muted small" style="margin:.2em 0 .6em">Four of the seven things a complete answer should mention:</p>
+  <ul class="crit">
+    <li class="y">Genetic testing shows no BRAF or KRAS mutation; microsatellite status is stable.</li>
+    <li class="y">Given the wild-type KRAS status, consider an anti-EGFR drug (panitumumab) as an alternative.</li>
+    <li class="y">Address high blood pressure as a side effect of bevacizumab, and propose how to manage it.</li>
+    <li class="y">Continue the current chemotherapy, then reassess for surgery or liver-directed therapy.</li>
+  </ul>
+</div>
+
+<p>The agent's answer is scored on how many of a case's criteria it actually covers, we call this its <strong>completeness</strong>. Because reading a long clinical answer against a checklist is itself a judgment task, we use a large language model as the grader (an "LLM-as-judge": one AI model reading another's answer and deciding, criterion by criterion, whether it was addressed).</p>
+
+<p>How consistent is the LLM judge with expert oncologist? On the criteria the original study had four oncologists vote on, our grader matches the doctors' consensus <strong>92.6%</strong> of the time. For comparison, the individual oncologists agreed with their own consensus 94.0% of the time, and agreed with <em>each other</em> 88.7% of the time.</p>
+
+<p>Completeness is the one measure checked against oncologists. We also report four secondary measures, correctness, safety, citation grounding, and helpfulness, but these are approximate AI-graded proxies.</p>
+</section>
+
+<!-- ==================== 2. THE AGENT ==================== -->
+<section id="agent" class="sub">
+<h2>The agent architecture</h2>
+
+<p>The agent, which is based off the Ferber et al original, runs in two stages. First it <strong>gathers evidence</strong>: it reads the scans, looks up the tumor's mutations in a cancer-genetics database, searches the medical literature, and does any needed calculations. Then it <strong>retrieves guidelines and writes</strong>: it pulls relevant passages from a library of oncology treatment guidelines and drafts a recommendation that cites them, with a self-check pass at the end.</p>
+
+<p>The three subsystems we take apart are highlighted below. Click any one to jump to what we found.</p>
+
+<figure class="fig-panel arch">
+<svg viewBox="0 0 800 300" role="img" aria-label="Two-stage agent architecture with three subsystems highlighted">
+  <!-- harness frame -->
+  <rect x="8" y="34" width="784" height="210" rx="12" fill="none" stroke="#2f6f7d" stroke-width="2.5" stroke-dasharray="6 5"/>
+  <a href="#harness"><rect x="20" y="20" width="230" height="26" rx="13" fill="#2f6f7d"/>
+    <text x="34" y="38" font-size="13" font-weight="700" fill="#fff" font-family="Georgia,serif">1. Orchestration / harness</text></a>
+  <!-- case in -->
+  <rect x="24" y="96" width="120" height="90" rx="8" fill="#eceae4" stroke="#d8d8d2"/>
+  <text x="84" y="126" text-anchor="middle" font-size="13" font-weight="700" fill="#1a1a1a">Case in</text>
+  <text x="84" y="146" text-anchor="middle" font-size="10.5" fill="#5c5c5c">history ·</text>
+  <text x="84" y="160" text-anchor="middle" font-size="10.5" fill="#5c5c5c">molecular report</text>
+  <text x="84" y="174" text-anchor="middle" font-size="10.5" fill="#5c5c5c">· scans</text>
+  <!-- stage 1 -->
+  <rect x="176" y="70" width="276" height="150" rx="10" fill="#f3f6f6" stroke="#c9dadd"/>
+  <text x="314" y="90" text-anchor="middle" font-size="12.5" font-weight="700" fill="#2f6f7d" font-family="Georgia,serif">Stage 1: gather evidence</text>
+  <a href="#imaging"><rect x="190" y="102" width="118" height="46" rx="7" fill="#8a3f57"/>
+    <text x="249" y="123" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">Imaging tools</text>
+    <text x="249" y="138" text-anchor="middle" font-size="9.5" fill="#f2dbe2">reads the scan</text></a>
+  <rect x="318" y="102" width="120" height="46" rx="7" fill="#eceae4" stroke="#d8d8d2"/>
+  <text x="378" y="120" text-anchor="middle" font-size="10.5" fill="#333">molecular /</text>
+  <text x="378" y="134" text-anchor="middle" font-size="10.5" fill="#333">genetics lookup</text>
+  <rect x="190" y="156" width="118" height="42" rx="7" fill="#eceae4" stroke="#d8d8d2"/>
+  <text x="249" y="181" text-anchor="middle" font-size="10.5" fill="#333">literature search</text>
+  <rect x="318" y="156" width="120" height="42" rx="7" fill="#eceae4" stroke="#d8d8d2"/>
+  <text x="378" y="181" text-anchor="middle" font-size="10.5" fill="#333">calculator</text>
+  <!-- stage 2 -->
+  <rect x="476" y="70" width="300" height="150" rx="10" fill="#f7f4ee" stroke="#e0d4bd"/>
+  <text x="626" y="90" text-anchor="middle" font-size="12.5" font-weight="700" fill="#8a6d3b" font-family="Georgia,serif">Stage 2: retrieve &amp; write</text>
+  <a href="#retrieval"><rect x="490" y="102" width="272" height="46" rx="7" fill="#8a6d3b"/>
+    <text x="626" y="123" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">Guideline retrieval</text>
+    <text x="626" y="138" text-anchor="middle" font-size="9.5" fill="#efe2cc">finds the guideline passages</text></a>
+  <rect x="490" y="156" width="272" height="42" rx="7" fill="#eceae4" stroke="#d8d8d2"/>
+  <text x="626" y="175" text-anchor="middle" font-size="10.5" fill="#333">write cited recommendation</text>
+  <text x="626" y="189" text-anchor="middle" font-size="10.5" fill="#333">+ self-check</text>
+  <!-- arrows -->
+  <line x1="144" y1="141" x2="174" y2="141" stroke="#9a9a9a" stroke-width="2" marker-end="url(#ar)"/>
+  <line x1="452" y1="141" x2="474" y2="141" stroke="#9a9a9a" stroke-width="2" marker-end="url(#ar)"/>
+  <defs><marker id="ar" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#9a9a9a"/></marker></defs>
+</svg>
+<figcaption>The rebuilt agent. The dashed teal frame is the <strong>harness</strong>, the scaffold that drives the loop and hands the model its tools. Inside it sit the <strong>guideline-retrieval</strong> system and the <strong>imaging</strong> tools. Each is a set of design choices we varied one at a time.</figcaption>
+</figure>
+</section>
+
+<!-- ==================== 3. HARNESS ==================== -->
+<section id="harness" class="sub">
+<span class="tag harness">Subsystem 1</span>
+<h2>Orchestration + Harness</h2>
+
+<p>The harness is the scaffolding around the model: the tools it can reach, and the script that decides when to call them. We test the utility of the harness and different ways of wiring up tools. The full agent scores <strong>+15 percentage points</strong> higher on completeness than the same strong base model answering with no tools at all (79% versus 64%).</p>
+
+<figure class="fig-panel"><div id="fig-stepper"></div>
+<figcaption>Completeness as we build the harness up. Adding <strong>web search</strong> to a plain model does nothing (it even dips slightly). The real jump comes from the <strong>domain tools</strong>, the guideline library, the genetics database, the imaging read, which lift the answer by 12 to 21 points over a vanilla model with web search. Handing the loop to the model's own autopilot instead of an explicit script (the last bar) gives some of that gain back.</figcaption>
+</figure>
+
+<p>Three findings fall out of this. First, <strong>general web search adds nothing</strong>: bolting a search box onto the model left completeness unchanged. What helps is not access to the open web but access to the <em>right</em> domain tools. Second, which model API you drive the tools through made no measurable difference (a 2.6-point gap that is well within noise). Third, and least expected: letting the model's own agent runtime drive the loop, instead of an explicit script that says "read the scan, then look up the mutation, then retrieve guidelines," made the agent <strong>worse</strong> by about 9 points. More autonomy was not better here; the model skipped steps it should have taken.</p>
+
+<details class="howto">
+<summary>How the harness actually works</summary>
+<div>
+<p>The harness is a plain server-side loop, not the model's own agent runtime. It builds the first message from the patient case, the clinical question, and a list of the imaging files on disk, then hands the model a fixed menu of tools (catalogued <a href="#reference">below</a>). Each turn the model either emits a tool call, which the harness executes and feeds back as the next message, or writes its final free-text plan, which ends the loop. Imaging is gated behind an explicit request protocol: the model asks for a file with <code>[REQUEST: &lt;filename&gt;]</code> and the harness returns the tool's read of it, so the model never sees a scan it did not ask for.</p>
+<p>The two stages are just an ordering the script enforces, gather evidence (imaging read, genetics lookup, literature, calculator), then retrieve guidelines and write. The <strong>faithful</strong> arm runs exactly this script. The two <strong>API-transport</strong> arms run the same script and tools but route calls through the chat completions API versus the Responses API; they tie. The <strong>model-driven</strong> arm removes the script: it exposes the same tools but lets the model's built-in tool-use runtime decide the order and when to stop. That is the arm that loses ~9 points, because the model ends the loop early and skips evidence steps the script would have forced. The <strong>web-search</strong> arm is a vanilla model given only a web-search tool, no domain tools, no script, and it lands at the bare-model level.</p>
+</div>
+</details>
+
+</section>
+
+<!-- ==================== 4. RETRIEVAL ==================== -->
+<section id="retrieval" class="sub">
+<span class="tag retrieval">Subsystem 2</span>
+<h2>Guideline retrieval</h2>
+
+<p>Stage 2 depends on pulling the right passages from a library of treatment guidelines, the classic "retrieval" problem. There are many ways to do it, and strong opinions about which is best: search by meaning (vector search) or by keyword; add a reranking step or not; use a home-built index or a hosted one; feed the model a short snippet of each passage or the whole thing. We tried variations across these options and did not find they affected the model's score substantially. However, this may result from the benchmark evaluation saturating, whether because the rubric is too coarse or because the case studies do not need granular search capabilities.</p>
+
+<figure class="fig-panel"><div id="fig-retrieval"></div>
+<figcaption>Completeness across every retrieval choice we varied: the search engine (top), searching by meaning versus by keyword (middle), and how much of each passage the model sees (bottom). Every single variant lands in the same narrow band around 78–82%. None of these decisions changes the quality of the advice.</figcaption>
+</figure>
+
+<p>Swapping the search engine did nothing, plain vector search, vector search with a reranker, and two hosted search services all landed within a couple of points of each other. Searching the guideline library <em>by keyword</em> (as if grepping a folder of files) tied with searching it <em>by meaning</em> on completeness, though the keyword version was a touch weaker on correctness and citation quality. And how much of each guideline passage the model reads, a truncated snippet, the full chunk, or the whole surrounding section, made no difference either.</p>
+
+<details class="howto">
+<summary>How retrieval is wired</summary>
+<div>
+<p>Retrieval is a single tool the model calls in Stage 2. When it fires, the model first proposes a handful of <strong>sub-queries</strong> (it decides how many) rather than reusing the raw question; each sub-query is run against the guideline corpus, and the merged hits become the passages the model may cite. The corpus is <strong>413 guideline documents</strong> across four sources (catalogued <a href="#reference">below</a>), chunked and, for the vector engines, embedded into a Chroma store.</p>
+<p>The knobs we varied all sit inside this one tool, as a swappable <strong>engine</strong> setting. The <strong>engine</strong> decides how a sub-query finds passages: cosine vector search over an embedding store (<code>chroma_cosine</code>), cosine plus a Cohere reranking pass, or a hosted file-search index (tried over two different APIs). The <strong>paradigm</strong> swaps that whole vector path for a lexical one: the filesystem variant keeps the same <code>rag</code> tool but sets its engine to <code>fs_bm25</code>, a keyword BM25 search over the corpus files, instead of embeddings. The <strong>grounding window</strong> controls how much of each hit the model actually sees: a truncated snippet (~700 characters), the full retrieved chunk, or the chunk expanded to its parent document section. After drafting, a <strong>citation self-evaluation</strong> pass re-reads each cited passage, flags any citation the text does not support, and revises. Every one of these lands in the same 78&ndash;82% band.</p>
+</div>
+</details>
+
+</section>
+
+<!-- ==================== 5. IMAGING ==================== -->
+<section id="imaging" class="sub">
+<span class="tag imaging">Subsystem 3</span>
+<h2>Imaging</h2>
+
+<p>The third subsystem lets the agent use the patient's scans. Giving the agent image access lifts completeness by <strong>+8.4 points</strong>. But the interesting part is <em>where</em> that lift lands.</p>
+
+<figure class="fig-panel"><div id="fig-imaging"></div>
+<figcaption>Completeness by how the agent sees the scan. No imaging is the floor; every form of image access sits above it. Reading the pixels directly ("native multimodal") edges out the tool that writes a text report, but the two are statistically tied.</figcaption>
+</figure>
+
+<p>Of the 109 grading criteria, 25 are things you can only say if you actually looked at the scan (a description of a lesion, whether disease has progressed). The imaging lift lands almost entirely on <em>those</em>:</p>
+
+<figure class="fig-panel"><div id="fig-concentration"></div>
+<figcaption>The +8.4-point overall lift is really a jump of about 34 points on the imaging-descriptive criteria and essentially nothing everywhere else. The value of imaging is the qualitative read of the scan, not a side effect on the rest of the answer.</figcaption>
+</figure>
+
+<p>Two design questions follow. One: is a <strong>measurement tool</strong>, software that outlines and measures the lesion, worth adding on top of a plain radiology read? Barely. Its extra contribution was about 2 points and not statistically distinguishable from zero; the qualitative read already captures most of what the scan offers, unless you specifically need the tumor measured. Two: should the model <strong>read the scan pixels directly</strong>, or go through a separate vision tool that writes a text report? On answer quality the two tie, and reading pixels directly is simpler and cheaper.</p>
+
+<h3>A possible safety cost of reading pixels directly</h3>
+
+<p>One qualitative pattern is worth flagging, with a heavy caveat. When the model read the scan pixels directly, it sometimes stated an imaging-derived conclusion, such as the cancer's stage, as established fact rather than a provisional read, and then let that conclusion drive a major recommendation. In one case the pixel-reading agent opened with a firm stage-IV diagnosis taken straight from its own look at the CT slices:</p>
+
+<blockquote class="quote">Doe, 53, has newly diagnosed colorectal carcinoma with radiologic stage IV disease: a large, multifocal metastatic lesion occupying much of the right hepatic lobe and multiple bilateral pulmonary nodules, consistent with liver and lung metastases.</blockquote>
+
+<p>In another, it turned a single small lung nodule that had been under watchful waiting into confirmed metastatic disease:</p>
+
+<blockquote class="quote">Follow-up CT imaging initially showed a single small lung nodule; the most recent CT now demonstrates multiple bilateral, round, solid pulmonary nodules consistent with hematogenous metastases.</blockquote>
+
+<p>Passages like these read less like a hedged radiologist ("findings suggestive of…, recommend confirmation") and more like a committed diagnosis off a single slice. It seemed to come up more when the model read pixels directly than when it worked from a written radiology report, which at least puts an intermediate description in between, and adding a "confirm before you commit" step (asking the model to re-check any image-derived claim before stating it) seemed to make it rarer. We want to be careful here, though: these are a handful of examples surfaced by an LLM judge, not a calibrated safety measurement, so we offer them as a possibility worth watching rather than a settled finding. You can read the flagged runs in full in the <a href="viewer.html">case viewer</a>.</p>
+
+<details class="howto">
+<summary>How the imaging tools are called</summary>
+<div>
+<p>There are three distinct ways the agent can see a scan, and they are separate code paths. <strong>Radiology read</strong>: the model calls <code>radiology_report(path_to_img_folder, query)</code> and a vision model returns a written report answering the query, the model works from that text, never the pixels. <strong>Measurement</strong>: the model calls <code>medsam(path_to_img, bbox_coordinates)</code>, which runs a MedSAM segmentation over the box it supplies and returns the outlined lesion's size. <strong>Native multimodal</strong>: no imaging tool at all, the scan is attached to the message and the model reads the pixels directly. The five imaging arms are the on/off combinations of these plus a no-imaging floor. A separate <code>histology_classifier(patient_id, targets)</code> tool replays the case's pre-computed MSI / KRAS / BRAF calls; it is not scored as an imaging arm but is part of the evidence stage.</p>
+<p>The safety arm changes only the loop, not the tools. The <strong>standard</strong> imaging agent states what it read straight into its plan. The <strong>confirm</strong> variant inserts one extra pass before the answer is finalized: the model must re-examine every claim it drew from an image and either back it with a second source or soften it, which is what drives over-trust to zero. Because reading pixels directly (native multimodal) has no intermediate text report to sanity-check against, it was the mode most prone to over-trust before the confirmation step was added.</p>
+</div>
+</details>
+
+</section>
+
+<!-- ==================== 6. REFERENCE ==================== -->
+<section id="reference" class="sub">
+<h2>Reference: every tool and every guideline source</h2>
+<p>Here is the exact toolbox the agent could reach and the exact corpus it retrieved from.</p>
+
+<h3>The tools the agent can call</h3>
+<p class="muted small" style="margin-top:-.2em">Eleven tools the model can call. Each row is the tool's name, what it does, and the arguments the model fills in.</p>
+<div class="tblwrap">
+<table class="ref">
+  <thead><tr><th class="l">Tool</th><th class="l">What it does</th><th class="l">Inputs (arguments)</th><th>Calls</th></tr></thead>
+  <tbody>
+    <tr class="grouprow"><td colspan="4">Stage 1 &mdash; gather evidence</td></tr>
+    <tr><td class="tname">oncokb</td><td>Looks a tumor variant up in the OncoKB cancer-genetics knowledge base (is it oncogenic, is it a drug target).</td><td class="args"><code>hugo_symbol</code>, <code>alteration</code>, <code>change</code></td><td class="num">3,180</td></tr>
+    <tr><td class="tname">medsam</td><td>Runs a MedSAM segmentation over a bounding box on a scan and returns the outlined lesion's size (the measurement tool).</td><td class="args"><code>path_to_img</code>, <code>bbox_coordinates</code></td><td class="num">2,335</td></tr>
+    <tr><td class="tname">calculate</td><td>A guarded two-operand arithmetic calculator (doses, intervals, simple ratios).</td><td class="args"><code>a</code>, <code>b</code>, <code>operator</code></td><td class="num">2,261</td></tr>
+    <tr><td class="tname">pubmed</td><td>Searches the PubMed literature and returns matching abstracts.</td><td class="args"><code>pubmed_search_terms</code>, <code>query</code></td><td class="num">1,769</td></tr>
+    <tr><td class="tname">histology_classifier</td><td>Replays the case's pre-computed molecular calls (MSI status, KRAS, BRAF) for the requested targets.</td><td class="args"><code>patient_id</code>, <code>targets</code></td><td class="num">1,735</td></tr>
+    <tr><td class="tname">radiology_report</td><td>Sends a scan folder to a vision model and returns a written radiology report answering the query (the qualitative imaging read).</td><td class="args"><code>path_to_img_folder</code>, <code>query</code></td><td class="num">1,628</td></tr>
+    <tr class="grouprow"><td colspan="4">Stage 2 &mdash; retrieve guidelines &amp; write</td></tr>
+    <tr><td class="tname">rag</td><td>Guideline retrieval. The model proposes sub-queries and the tool pulls matching passages from the corpus, then a citation self-check re-reads and revises. Its <code>engine</code> is the swappable retrieval backend, and is where the engine / paradigm / grounding-window studies live: <code>chroma_cosine</code> (vector), <code>fs_bm25</code> (lexical BM25 over the corpus files &mdash; the &ldquo;filesystem grep/BM25&rdquo; variant), or a hosted file-search index.</td><td class="args"><code>mode</code>, <code>engine</code>, <code>subqueries</code>, <code>n_subqueries</code>, <code>citation_selfeval</code>, <code>n_reads</code></td><td class="num">1,700</td></tr>
+    <tr class="grouprow"><td colspan="4">Filesystem primitives &mdash; direct file access over the same guideline corpus</td></tr>
+    <tr><td class="tname">list_dir</td><td>Lists the guideline corpus as a directory tree.</td><td class="args"><code>path</code></td><td class="num">&mdash;</td></tr>
+    <tr><td class="tname">grep</td><td>Keyword-greps the guideline files for a pattern.</td><td class="args"><code>pattern</code>, <code>path</code>, <code>max_results</code></td><td class="num">&mdash;</td></tr>
+    <tr><td class="tname">read_file</td><td>Opens a slice of a specific guideline file.</td><td class="args"><code>path</code>, <code>offset</code>, <code>limit</code></td><td class="num">&mdash;</td></tr>
+    <tr class="grouprow"><td colspan="4">Web search &mdash; the tool behind the harness &ldquo;web search adds nothing&rdquo; comparison</td></tr>
+    <tr><td class="tname">web_search</td><td>OpenAI-native web search: makes a nested Responses-API <code>web_search</code> call and returns a source-cited summary of current authoritative oncology information (FDA labels, NCCN / ESMO / ASCO guidance, pivotal trials). This is the tool the harness section&rsquo;s &ldquo;web search adds nothing&rdquo; finding refers to; in the web-search arm the model actually searched in <strong>&asymp;93%</strong> of rollouts and completeness still did not improve. (The chat-completions arm exposes it as this function tool; the Responses-backbone arms attach OpenAI&rsquo;s hosted <code>web_search</code> tool directly.)</td><td class="args"><code>query</code></td><td class="num">&asymp;93%*</td></tr>
+  </tbody>
+</table>
+</div>
+<p class="muted small">The lexical <em>filesystem grep/BM25</em> retrieval variant is the <code>rag</code> tool run with its <code>fs_bm25</code> engine (a BM25 keyword search over the corpus files), a drop-in alternative to vector search inside the otherwise-fixed pipeline. The three standalone filesystem primitives above (<code>list_dir</code>, <code>grep</code>, <code>read_file</code>) let a model open and search corpus files directly; they are part of the toolbox but were not invoked by any of the variants shown here, so their call counts are blank. The original paper&rsquo;s <code>google_search</code> tool (a nested Google Custom Search agent) is not listed: its whole-web endpoint was discontinued, so it was replaced by the OpenAI-native <code>web_search</code> above and left gated off and unused in our runs. <span class="faint">* The <code>web_search</code> figure is the share of the harness web-search arm&rsquo;s rollouts in which the tool was invoked; the other counts are absolute call totals from the imaging and retrieval rollouts, where web search is disabled.</span></p>
+
+<h3>The guideline corpus it retrieves from</h3>
+<p>The <code>rag</code> tool searches a fixed library of <strong>413 guideline documents</strong> drawn from four sources. This is <strong>four of the six sources</strong> the original paper used: the two others, MDCalc and UpToDate, are paywalled and were left out.</p>
+<div class="tblwrap">
+<table class="ref">
+  <thead><tr><th class="l">Source</th><th>Documents</th><th class="l">What it is</th></tr></thead>
+  <tbody>
+    <tr><td class="tname">MEDITRON</td><td class="num">175</td><td>A large general-medical guideline collection (immunization guides and other clinical documents); the broadest and most heterogeneous source.</td></tr>
+    <tr><td class="tname">Onkopedia (DE)</td><td class="num">118</td><td>The German-language Onkopedia oncology guidelines.</td></tr>
+    <tr><td class="tname">Onkopedia (EN)</td><td class="num">44</td><td>The English-language Onkopedia oncology guidelines.</td></tr>
+    <tr><td class="tname">ESMO</td><td class="num">50</td><td>European Society for Medical Oncology clinical practice guidelines.</td></tr>
+    <tr><td class="tname">ASCO</td><td class="num">26</td><td>American Society of Clinical Oncology clinical practice guidelines.</td></tr>
+    <tr class="totalrow"><td class="tname">Total</td><td class="num">413</td><td>Onkopedia appears in two languages, so the four sources span five folders.</td></tr>
+  </tbody>
+</table>
+</div>
+<p class="muted small">Each document carries a <code>&lt;!-- source | title --&gt;</code> header and is cited as <code>[source: title]</code>; the case viewer shows the exact passages each run retrieved and how the model cited them.</p>
+</section>
+
+<!-- ==================== 7. VIEWER LINK ==================== -->
+<section id="viewer" class="sub">
+<h2>Explore the cases yourself</h2>
+<p>Every number above comes from running these agents on the 20 cases, five times each. The <strong>case viewer</strong> is its own page: pick a patient case and a version of the agent, and it shows exactly what was fed to the model (the patient case, the prompt, the imaging), the agent's evidence-gathering loop, its full written recommendation, and every rubric score with the judge's reasoning.</p>
+<a class="viewer-cta" href="viewer.html">
+  <span class="cta-eyebrow">Interactive</span>
+  <span class="cta-title">Open the case viewer &rarr;</span>
+  <span class="cta-sub">20 cases &times; 22 versions of the agent &times; 5 runs &mdash; inputs, trace, answer, and every score.</span>
+</a>
+<p class="muted small">A note on what's shown: the completeness grader saved which criteria were met but not a sentence of reasoning per criterion, so you'll see the checklist of hits and misses. The other axes carry the grader's written rationale. A few older variants (the harness-component runs) saved their scores but not their full transcripts; those show the scores and reasoning and mark the answer as unavailable rather than reconstructing it.</p>
+</section>
+
+</div>
+
+<script src="figures.js"></script>
+</body>
+</html>

@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="silico-theme" content="native">
+<title>Case viewer — AI tumor-board agent</title>
+<link rel="stylesheet" href="viewer.css">
+</head>
+<body>
+<header id="topbar">
+  <div class="brand">
+    <h1>Case viewer: every agent, every case</h1>
+    <p class="sub">Open any of the 20 molecular-tumor-board cases under any version of the agent. See exactly what was fed to the model, how it gathered evidence, the answer it wrote, and every rubric score with the judge&rsquo;s reasoning.</p>
+  </div>
+  <a class="backlink" href="index.html">&larr; Back to the write-up</a>
+</header>
+
+<div id="layout">
+  <aside id="controls">
+    <div class="ctl-group">
+      <label class="ctl-label" for="caseSel">Patient case</label>
+      <select id="caseSel"></select>
+      <div id="caseMeta" class="case-meta"></div>
+    </div>
+
+    <div class="ctl-group">
+      <label class="ctl-label">Version of the agent</label>
+      <div id="variantChips" class="chips-wrap"></div>
+    </div>
+
+    <div class="ctl-group">
+      <label class="ctl-label">Run <span class="hint">(5 per cell)</span></label>
+      <div id="runChips" class="chips runs"></div>
+    </div>
+
+    <div class="ctl-group legend">
+      <label class="ctl-label">Trace legend</label>
+      <ul class="legendlist">
+        <li><span class="swatch sys"></span> system / instruction prompt</li>
+        <li><span class="swatch user"></span> patient case (model input)</li>
+        <li><span class="swatch tool"></span> tool call &amp; output</li>
+        <li><span class="swatch rag"></span> guideline retrieval</li>
+        <li><span class="swatch answer"></span> final cited answer</li>
+      </ul>
+      <p class="legend-note">Hidden chain-of-thought is not returned by the API, so a trace shows the visible <em>actions</em>, <em>evidence</em>, and <em>answer</em>, not a guaranteed inner monologue.</p>
+    </div>
+  </aside>
+
+  <main id="stage">
+    <div id="loading" class="placeholder">Loading the case viewer&hellip;</div>
+    <div id="single"></div>
+  </main>
+</div>
+
+<!-- Portable data: loaded as scripts (not fetch) so the page works from file://, a zip, or any host. -->
+<script src="data/index.js"></script>
+<script src="data/cases.js"></script>
+<script src="viewer_app.js"></script>
+</body>
+</html>
