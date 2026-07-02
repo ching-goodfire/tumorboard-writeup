@@ -93,7 +93,9 @@ code,pre{font-family:ui-monospace,Menlo,Consolas,monospace}
 .block .body{padding:0 13px 12px; border-top:1px solid var(--rule2)}
 .block .body:empty{display:none}
 pre.txt{white-space:pre-wrap; word-break:break-word; font-size:.82rem; line-height:1.5; margin:10px 0 0;
-  color:#333; font-family:ui-monospace,Menlo,monospace}
+  color:#333; font-family:ui-monospace,Menlo,monospace; max-height:300px; overflow:auto}
+/* long fields scroll inside a bounded panel instead of truncating or running off the page */
+.scrollpanel{max-height:260px; overflow:auto}
 .kv{font-size:.82rem; margin:8px 0 0}
 .kv b{color:#222}
 
@@ -107,7 +109,7 @@ pre.txt{white-space:pre-wrap; word-break:break-word; font-size:.82rem; line-heig
 
 /* tool / retrieval detail */
 .args{background:var(--panel); border:1px solid var(--rule2); border-radius:6px; padding:8px 10px;
-  font-size:.78rem; white-space:pre-wrap; margin:8px 0 0; color:#444; font-family:ui-monospace,monospace}
+  font-size:.78rem; white-space:pre-wrap; word-break:break-word; margin:8px 0 0; color:#444; font-family:ui-monospace,monospace; max-height:220px; overflow:auto}
 .sublabel{font-size:.74rem; font-weight:700; text-transform:uppercase; letter-spacing:.04em; color:var(--faint); margin:10px 0 3px}
 .retr-summary{font-size:.83rem; margin:8px 0 4px}
 .retr-item{padding:6px 0; border-bottom:1px dotted var(--rule)}
@@ -142,7 +144,7 @@ pre.txt{white-space:pre-wrap; word-break:break-word; font-size:.82rem; line-heig
 .scard .v{font-family:Georgia,serif; font-size:1.15rem; font-variant-numeric:tabular-nums}
 .scard.sc-hi .v{color:var(--good)} .scard.sc-mid .v{color:var(--mid)} .scard.sc-lo .v{color:var(--bad)} .scard.sc-na .v{color:var(--faint)}
 .ot{display:inline-block; padding:1px 8px; border-radius:14px; font-size:.72rem; font-weight:700; background:#f3d6d3; color:#8a2b25}
-.rat{font-size:.85rem; color:#444; margin:6px 0 10px; padding-left:11px; border-left:2px solid var(--rule)}
+.rat{font-size:.85rem; color:#444; margin:6px 0 10px; padding-left:11px; border-left:2px solid var(--rule); max-height:240px; overflow:auto}
 .rat b{color:#222}
 .critlist{list-style:none; padding:0; margin:6px 0}
 .critlist li{padding:3px 0 3px 24px; position:relative; font-size:.86rem; line-height:1.4}

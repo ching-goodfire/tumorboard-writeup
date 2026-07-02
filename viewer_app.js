@@ -188,12 +188,13 @@ function retrievalBody(ret) {
     `${ret.n_passages != null ? ret.n_passages : ps.length} passages retrieved`));
   if ((ret.subqueries || []).length) {
     body.appendChild(el("div", "sublabel", "Sub-queries"));
-    const ul = el("ul", "subq");
-    ret.subqueries.slice(0, 16).forEach((q) => ul.appendChild(el("li", null, esc(q))));
+    const ul = el("ul", "subq scrollpanel");
+    ret.subqueries.forEach((q) => ul.appendChild(el("li", null, esc(q))));
     body.appendChild(ul);
   }
   if (ps.length) {
-    body.appendChild(el("div", "sublabel", "Top passages (source &middot; score &middot; preview)"));
+    body.appendChild(el("div", "sublabel", "Top passages (source &middot; score &middot; text)"));
+    const list = el("div", "retr-list scrollpanel");
     ps.forEach((p, i) => {
       const it = el("div", "retr-item");
       const sc = (typeof p.score === "number") ? p.score.toFixed(3) : "&mdash;";
@@ -201,9 +202,10 @@ function retrievalBody(ret) {
         `<span class="retr-tag">${esc(p.source || "?")}</span>` +
         (p.title ? `<span class="retr-title">${esc(p.title)}</span>` : "") +
         `<span class="retr-score">score ${sc}</span></div>` +
-        (p.head ? `<div class="retr-text">${esc(p.head)}&hellip;</div>` : "");
-      body.appendChild(it);
+        (p.head ? `<div class="retr-text">${esc(p.head)}</div>` : "");
+      list.appendChild(it);
     });
+    body.appendChild(list);
   } else if ((ret.subqueries || []).length) {
     body.appendChild(el("div", "gapnote", "The retrieved passages were not stored verbatim for this variant &mdash; only the sub-queries above were saved; the grounded passages surface as inline citations in the answer below."));
   }
@@ -218,8 +220,8 @@ function toolBody(tc) {
   const a = tc.args || {};
   if (Object.keys(a).length) { body.appendChild(el("div", "sublabel", "Inputs")); body.appendChild(el("div", "args", prettyArgs(a))); }
   if (tc.result != null && String(tc.result).length) {
-    body.appendChild(el("div", "sublabel", "Output (truncated)"));
-    body.appendChild(el("pre", "txt", esc(String(tc.result))));
+    body.appendChild(el("div", "sublabel", "Output"));
+    body.appendChild(el("pre", "txt scrollpanel", esc(String(tc.result))));
   }
   return body;
 }
